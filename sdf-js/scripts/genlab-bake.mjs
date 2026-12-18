@@ -43,6 +43,88 @@ const terser = (() => {
 
 const BUNDLES = { objects: 'LIB_OBJECTS', landscapes: 'LIB_LANDSCAPES', themes: 'LIB_THEMES' };
 
+const stripCommentsAndStrings = (src) => {
+  let out = '';
+  for (let i = 0; i < src.length; i++) {
+    const c = src[i];
+    const n = src[i + 1];
+    if (c === '/' && n === '/') {
+      out += '  ';
+      i += 2;
+      while (i < src.length && src[i] !== '\n') {
+        out += ' ';
+        i++;
+      }
+      if (i < src.length) out += '\n';
+      continue;
+    }
+    if (c === '/' && n === '*') {
+      out += '  ';
+      i += 2;
+      while (i < src.length && !(src[i] === '*' && src[i + 1] === '/')) {
+        out += src[i] === '\n' ? '\n' : ' ';
+        i++;
+      }
+      if (i < src.length) {
+        out += '  ';
+        i++;
+      }
+      continue;
+    }
+    if (c === "'" || c === '"') {
+      const quote = c;
+      out += ' ';
+      i++;
+      while (i < src.length) {
+        out += src[i] === '\n' ? '\n' : ' ';
+        if (src[i] === '\\') {
+          i++;
+          if (i < src.length) out += src[i] === '\n' ? '\n' : ' ';
+        } else if (src[i] === quote) break;
+        i++;
+      }
+      continue;
+    }
+    if (c === '`') throw new Error('模板字符串不允许出现在 genlab bake 产物中');
+    out += c;
+  }
+  return out;
+};
+
+const FORBIDDEN_RUNTIME_GLOBALS = [
+  'document',
+  'window',
+  'globalThis',
+  'self',
+  'fetch',
+  'XMLHttpRequest',
+  'WebSocket',
+  'EventSource',
+  'navigator',
+  'location',
+  'localStorage',
+  'sessionStorage',
+  'indexedDB',
+  'cookie',
+  'import',
+  'eval',
+  'Function',
+  'constructor',
+  'setTimeout',
+  'setInterval',
+  'postMessage',
+  'Worker',
+  'SharedWorker',
+];
+
+const assertNoBrowserSideEffects = (id, src) => {
+  const scan = stripCommentsAndStrings(src);
+  for (const name of FORBIDDEN_RUNTIME_GLOBALS) {
+    const re = new RegExp(`\\b${name}\\b`);
+    if (re.test(scan)) throw new Error(`${id}: 禁止浏览器/动态执行全局 ${name}`);
+  }
+};
+
 // ---- 现有 bundle 的键顺序 ----
 const orderOf = (pool) => {
   const s = readFileSync(join(DIM, 'objects2d', `lib-${pool}.js`), 'utf8');
@@ -82,10 +164,9 @@ const transform = (id, src) => {
     '',
   );
   body = body.replace(/^[ \t]*const\s+ctx\s*=\s*canvas\.getContext\(['"]2d['"]\);?[ \t]*\n/m, '');
-  if (
-    /document\.|window\.|Math\.random|Date\.now|performance\./.test(body.replace(/\/\/.*$/gm, ''))
-  )
-    throw new Error(`${id}: 残留 DOM / 随机 / 时间引用`);
+  if (/Math\.random|Date\.now|performance\./.test(body.replace(/\/\/.*$/gm, '')))
+    throw new Error(`${id}: 残留随机 / 时间引用`);
+  assertNoBrowserSideEffects(id, body);
   // render.silhouette(ctx, LAYERS, { ... });
   const rc = body.match(/render\.silhouette\(\s*ctx\s*,/);
   if (!rc) throw new Error(`${id}: 无 render.silhouette(ctx, ...) 调用`);
@@ -151,7 +232,8 @@ const validate = (pool, code, ids) => {
         if (!Array.isArray(p.layers) || p.layers.length === 0) throw new Error('layers 空');
         if (typeof p.view !== 'number' || !(p.view > 0)) throw new Error('view 非法 ' + p.view);
         const b = p.background;
-        const okBg = (Array.isArray(b) && b.length === 3) || (b && Array.isArray(b.top) && Array.isArray(b.bottom)) || typeof b === 'function';
+        if (typeof b === 'function') throw new Error('background 函数不允许');
+        const okBg = (Array.isArray(b) && b.length === 3) || (b && Array.isArray(b.top) && Array.isArray(b.bottom));
         if (!okBg) throw new Error('background 形态非法');
         let n = 0;
         for (const L of p.layers) {
