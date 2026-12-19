@@ -16,6 +16,7 @@ import { readFileSync, writeFileSync, existsSync, mkdirSync } from 'node:fs';
 import https from 'node:https';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { acquireItemLock } from './genlab-lock.mjs';
 import { renderModule } from './genlab-render.mjs';
 
 const here = dirname(fileURLToPath(import.meta.url));
@@ -155,6 +156,11 @@ const record = (entry) => {
 for (const [i, id] of queue.entries()) {
   const p = byId[id];
   process.stdout.write(`[${i + 1}/${queue.length}] ${id} … `);
+  const releaseLock = acquireItemLock(OUT, id);
+  if (!releaseLock) {
+    console.log('SKIP: another genlab-rewrite process is already working on this id');
+    continue;
+  }
   const entry = { id, model: MODEL, rounds: [] };
   try {
     // 第一轮: 盲写
@@ -253,6 +259,8 @@ for (const [i, id] of queue.entries()) {
     entry.ok = false;
     entry.error = String(e.message).slice(0, 300);
     console.log(`FAIL: ${e.message}`);
+  } finally {
+    releaseLock();
   }
   record(entry);
 }
