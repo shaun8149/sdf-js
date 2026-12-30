@@ -16,6 +16,7 @@ import { readFileSync, writeFileSync, existsSync, mkdirSync } from 'node:fs';
 import https from 'node:https';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { completedTextFromAnthropicResponse } from './genlab-anthropic-response.mjs';
 import { renderModule } from './genlab-render.mjs';
 
 const here = dirname(fileURLToPath(import.meta.url));
@@ -116,12 +117,9 @@ async function call(messages, attempt = 1) {
   }
   if (res.status !== 200) throw new Error(`Anthropic ${res.status}: ${res.text.slice(0, 300)}`);
   const data = JSON.parse(res.text);
-  if (data.stop_reason === 'refusal') throw new Error('refusal');
+  const text = completedTextFromAnthropicResponse(data, 'genlab rewrite');
   return {
-    text: data.content
-      .filter((b) => b.type === 'text')
-      .map((b) => b.text)
-      .join(''),
+    text,
     usage: data.usage,
     elapsed,
     stopReason: data.stop_reason,
